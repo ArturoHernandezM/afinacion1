@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Juego de Afinación</title>
+
+<style>
+  /* --- MODO OSCURO PREMIUM --- */
+  body {
+    background: radial-gradient(circle at top, #111827, #0a0f1a 70%);
+    color: #e5e7eb;
+    font-family: "Inter", Arial, sans-serif;
+    padding: 20px;
+  }
+
+  .card {
+    background: rgba(255,255,255,0.06);
+    backdrop-filter: blur(14px);
+    padding: 28px;
+    border-radius: 20px;
+    max-width: 540px;
+    margin: auto;
+    box-shadow: 0 25px 40px rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,255,255,0.06);
+  }
+
+  h2 {
+    text-align: center;
+    margin-top: 0;
+    font-weight: 600;
+    color: #f9fafb;
+  }
+
+  select, button {
+    width: 100%;
+    padding: 12px;
+    margin: 10px 0;
+    border-radius: 12px;
+    border: none;
+    font-size: 16px;
+    font-weight: 600;
+    background: rgba(255,255,255,0.08);
+    color: white;
+    cursor: pointer;
+    transition: 0.25s;
+    backdrop-filter: blur(6px);
+  }
+
+  button:hover { background: rgba(255,255,255,0.18); }
+
+  /* --- SLIDER HORIZONTAL --- */
+  #sliderArea {
+    margin-top: 25px;
+    display: flex;
+    justify-content: center;
+    gap: 20px;
+    align-items: center;
+  }
+
+  .slider-horizontal {
+    appearance: none;
+    width: 260px;
+    height: 16px;
+    border-radius: 8px;
+    background: #374151;
+    cursor: pointer;
+  }
+
+  .slider-horizontal::-webkit-slider-thumb {
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    background: #fbbf24;
+    border-radius: 50%;
+    box-shadow: 0 0 12px rgba(251,191,36,0.55);
+  }
+
+  /* Botones + y − */
+  .mini-btn {
+    width: 48px;
+    height: 48px;
+    background: #1f2937;
+    border-radius: 50%;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    font-size:26px;
+    font-weight:bold;
+    cursor:pointer;
+    user-select:none;
+    transition: 0.2s;
+  }
+  .mini-btn:hover {
+    background:#374151;
+  }
+
+  #score {
+    font-size: 22px;
+    text-align: center;
+    margin-top: 15px;
+    font-weight: 600;
+    color: #fbbf24;
+  }
+
+  #resultado {
+    text-align: center;
+    margin-top: 5px;
+    font-size: 17px;
+  }
+</style>
+</head>
+
+<body>
+<div class="card">
+  <h2>🎧 Juego de Afinación</h2>
+
+  <label>Nivel:</label>
+  <select id="nivel">
+    <option value="40">Nivel 1 (±40 cents)</option>
+    <option value="25">Nivel 2 (±25 cents)</option>
+    <option value="10">Nivel 3 (±10 cents)</option>
+    <option value="5">Nivel 4 (±5 cents)</option>
+  </select>
+
+  <button id="nuevo">Nueva Nota Modelo</button>
+  <button id="repetir">Repetir Nota Modelo</button>
+  <button id="comparar">Comparar (Modelo + Tu Nota)</button>
+
+  <p id="modeloTxt" style="text-align:center; margin-top:12px;">Nota modelo: -</p>
+
+  <!-- Slider + botones -->
+  <div id="sliderArea">
+    <div class="mini-btn" id="menos">−</div>
+
+    <input type="range" id="slider" min="-100" max="100" value="0" class="slider-horizontal">
+
+    <div class="mini-btn" id="mas">+</div>
+  </div>
+
+  <button id="playUser">Escuchar tu nota</button>
+  <button id="evaluar">Evaluar</button>
+
+  <p id="resultado"></p>
+  <p id="score">Puntaje: 0</p>
+</div>
+
+<script>
+let ctx = new (window.AudioContext || window.webkitAudioContext)();
+let oscUser = null;
+let modeloFreq = 0;
+let puntaje = 0;
+let baseFreq = 440;
+let sliderShift = 0;
+
+const nivel = document.getElementById("nivel");
+const modeloTxt = document.getElementById("modeloTxt");
+const slider = document.getElementById("slider");
+const resultado = document.getElementById("resultado");
+const score = document.getElementById("score");
+
+/* ----- UTILIDADES ----- */
+function centsToRatio(c){ return Math.pow(2, c/1200); }
+function randomBaseFreq(){ return 130 + Math.random()*(1046-130); }
+
+/* Nombres de notas */
+const NOTES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+
+function freqToNoteName(freq){
+  let n = Math.round(12 * Math.log2(freq / 440) + 69); 
+  let name = NOTES[n % 12];
+  let octave = Math.floor(n/12) - 1;
+  return name + octave;
+}
+
+function offsetCents(freq){
+  let n = Math.round(12 * Math.log2(freq / 440) + 69);
+  let ideal = 440 * Math.pow(2, (n-69)/12);
+  return Math.round(1200 * Math.log2(freq/ideal));
+}
+
+/* Sonido corto para + y - */
+function playShort(freq){
+  if(ctx.state === "suspended") ctx.resume();
+  let osc = ctx.createOscillator();
+  let g = ctx.createGain();
+
+  g.gain.setValueAtTime(0.15, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.9);
+
+  osc.frequency.setValueAtTime(freq, ctx.currentTime);
+  osc.connect(g).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 2.0);
+}
+
+/* One shot modelo */
+function playOneShot(freq){
+  if(ctx.state === "suspended") ctx.resume();
+  let osc = ctx.createOscillator();
+  let g = ctx.createGain();
+
+  g.gain.setValueAtTime(0.18, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 3.8);
+
+  osc.frequency.setValueAtTime(freq, ctx.currentTime);
+  osc.connect(g).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 1.9);
+}
+
+/* NUEVA NOTA MODELO */
+function nuevaNota(){
+  baseFreq = randomBaseFreq();
+  let rango = parseFloat(nivel.value);
+  let offset = (Math.random()*2*rango) - rango;
+  sliderShift = (Math.random()*80) - 40;
+
+  modeloFreq = baseFreq * centsToRatio(offset);
+
+  let name = freqToNoteName(modeloFreq);
+  let diff = offsetCents(modeloFreq);
+
+  modeloTxt.textContent = `${name} ${diff >= 0 ? "+"+diff : diff}c`;
+
+  playOneShot(modeloFreq);
+}
+document.getElementById("nuevo").onclick = nuevaNota;
+
+document.getElementById("repetir").onclick = ()=>{ if(modeloFreq) playOneShot(modeloFreq); };
+
+/* COMPARAR */
+document.getElementById("comparar").onclick = function(){
+  playOneShot(modeloFreq);
+
+  let osc = ctx.createOscillator();
+  let g = ctx.createGain();
+  g.gain.setValueAtTime(0.12, ctx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 3.8);
+
+  let cents = parseFloat(slider.value);
+  let userFreq = baseFreq * centsToRatio(cents + sliderShift);
+
+  osc.frequency.setValueAtTime(userFreq, ctx.currentTime);
+  osc.connect(g).connect(ctx.destination);
+  osc.start();
+  osc.stop(ctx.currentTime + 1.9);
+};
+
+/* SLIDER ARRASTRADO */
+slider.oninput = function(){
+  if(ctx.state === "suspended") ctx.resume();
+  if(!oscUser){
+    oscUser = ctx.createOscillator();
+    let g = ctx.createGain();
+    g.gain.setValueAtTime(0.12, ctx.currentTime);
+    oscUser.connect(g).connect(ctx.destination);
+    oscUser.start();
+  }
+  let cents = parseFloat(slider.value);
+  let target = baseFreq * centsToRatio(cents + sliderShift);
+  oscUser.frequency.setValueAtTime(target, ctx.currentTime);
+};
+
+function apagarUser(){
+  if(oscUser){
+    try { oscUser.stop(ctx.currentTime + 0.05); } catch(e){}
+    oscUser = null;
+  }
+}
+["mouseup","mouseleave","touchend","touchcancel"].forEach(ev=>{
+  slider.addEventListener(ev, apagarUser);
+});
+
+/* ESCUCHAR TU NOTA */
+document.getElementById("playUser").onclick = function(){
+  let cents = parseFloat(slider.value);
+  let freq = baseFreq * centsToRatio(cents + sliderShift);
+  playOneShot(freq);
+};
+
+/* BOTONES + Y − CON SONIDO CORTO */
+document.getElementById("mas").onclick = function(){
+  slider.value = Math.min(100, Number(slider.value) + 1);
+  let cents = Number(slider.value);
+  let freq = baseFreq * centsToRatio(cents + sliderShift);
+  playShort(freq);
+};
+
+document.getElementById("menos").onclick = function(){
+  slider.value = Math.max(-100, Number(slider.value) - 1);
+  let cents = Number(slider.value);
+  let freq = baseFreq * centsToRatio(cents + sliderShift);
+  playShort(freq);
+};
+
+/* EVALUAR */
+document.getElementById("evaluar").onclick = function(){
+  let centsUser = parseFloat(slider.value) + sliderShift;
+  let freqUser = baseFreq * centsToRatio(centsUser);
+
+  let diffCents = 1200 * Math.log2(freqUser/modeloFreq);
+  let diff = Math.abs(diffCents);
+  
+  let puntos = 0;
+  if(diff <= 5) puntos = 100;
+  else if(diff <= 10) puntos = 70;
+  else if(diff <= 20) puntos = 40;
+
+  puntaje += puntos;
+  resultado.textContent = `Diferencia: ${diff.toFixed(1)} cents → +${puntos} pts`;
+  score.textContent = `Puntaje: ${puntaje}`;
+
+  apagarUser();
+};
+</script>
+
+</body>
+</html>
